@@ -238,3 +238,18 @@ func poolsAccountsLikeTheCombinedSnapshot(_ index: Int) throws {
     try Data("not json".utf8).write(to: file.url)
     #expect(file.load().isEmpty)
 }
+
+@Test func pooledSeriesStartsWhenEveryAccountHasAReading() {
+    var a = UsageHistory(kind: .fiveHour)
+    var b = UsageHistory(kind: .fiveHour)
+    a.record(LimitWindow(percent: 10, resetsAt: at(5)), at: at(1))
+    a.record(LimitWindow(percent: 20, resetsAt: at(5)), at: at(2))
+    b.record(LimitWindow(percent: 40, resetsAt: at(5)), at: at(1.5))
+    b.record(LimitWindow(percent: 60, resetsAt: at(5)), at: at(2.5))
+
+    // An account without the window counts as an empty third of the pool.
+    let series = UsageHistory.pooledSeries([a, b, nil])
+    #expect(series.map(\.at) == [at(1.5), at(2), at(2.5)])
+    #expect(series.map(\.percent) == [50.0 / 3, 20, 80.0 / 3])
+    #expect(UsageHistory.pooledSeries([a, UsageHistory(kind: .fiveHour)]).isEmpty)
+}
