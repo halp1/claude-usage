@@ -123,6 +123,27 @@ extension Forecast {
     }
 }
 
+extension UsageHistory {
+    /// The pool's share over time, for drawing. Each reading time takes every
+    /// account's latest reading at or before it, so the series starts once all
+    /// accounts have one.
+    ///
+    /// - Parameter members: nil for an account without this window, which
+    ///   counts as unused capacity.
+    public static func pooledSeries(_ members: [UsageHistory?]) -> [UsageSample] {
+        let present = members.compactMap { $0 }
+        guard !present.isEmpty, present.allSatisfy({ !$0.samples.isEmpty }) else { return [] }
+        let start = present.map { $0.samples[0].at }.max()!
+        let times = Set(present.flatMap { $0.samples.map(\.at) }).filter { $0 >= start }.sorted()
+        return times.map { time in
+            let total = present
+                .map { history in history.samples.last { $0.at <= time }?.percent ?? 0 }
+                .reduce(0, +)
+            return UsageSample(at: time, percent: total / Double(members.count))
+        }
+    }
+}
+
 extension UsageClient {
     static func message(for error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

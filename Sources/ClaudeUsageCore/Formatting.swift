@@ -13,6 +13,12 @@ public enum Severity: Sendable {
         default: return .normal
         }
     }
+
+    /// A window on pace to run out before it resets is at least a warning.
+    public static func forPercent(_ percent: Double, runsOut: Bool) -> Severity {
+        let severity = forPercent(percent)
+        return runsOut && severity == .normal ? .warning : severity
+    }
 }
 
 public enum Format {
@@ -54,6 +60,19 @@ public enum Format {
         case "GBP": return "£\(amount)"
         default: return "\(currency.uppercased()) \(amount)"
         }
+    }
+
+    /// When a window runs out: "Out at 2:40 AM" today, "Out Sat 2:40 PM" later.
+    public static func runsOut(at date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        if calendar.isDate(date, inSameDayAs: now) {
+            formatter.setLocalizedDateFormatFromTemplate("jmm")
+            return "Out at \(formatter.string(from: date))"
+        }
+        formatter.setLocalizedDateFormatFromTemplate("EEEjmm")
+        return "Out \(formatter.string(from: date))"
     }
 
     /// "updated 4m ago", shown when a fetch has failed and numbers are stale.
