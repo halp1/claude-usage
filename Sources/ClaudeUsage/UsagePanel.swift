@@ -16,6 +16,13 @@ private struct LimitRow: View {
     let title: String
     let percent: Double
     let detail: String
+    var trend: UsageStore.Trend?
+    var now = Date()
+
+    private var runsOutAt: Date? {
+        guard percent < 100, let date = trend?.forecast?.runsOutAt, date > now else { return nil }
+        return date
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -29,7 +36,59 @@ private struct LimitRow: View {
                     .monospacedDigit()
             }
             Meter(percent: percent)
+            if let trend, trend.samples.count >= 2 {
+                Sparkline(trend: trend, color: Severity.forPercent(percent).color)
+                    .accessibilityLabel("\(title) history")
+            }
+            if let runsOutAt {
+                Text(Format.runsOut(at: runsOutAt, now: now))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Severity.forPercent(percent, runsOut: true).color)
+                    .monospacedDigit()
+            }
         }
+    }
+}
+
+/// A window's readings from its start to its reset on the meter's 0 to 100
+/// scale, with the projected pace dashed after the latest reading.
+private struct Sparkline: View {
+    let trend: UsageStore.Trend
+    let color: Color
+
+    var body: some View {
+        Canvas { context, size in
+            let span = trend.end.timeIntervalSince(trend.start)
+            guard span > 0 else { return }
+            func point(_ date: Date, _ percent: Double) -> CGPoint {
+                let x = min(max(date.timeIntervalSince(trend.start) / span, 0), 1)
+                let y = min(max(percent / 100, 0), 1)
+                return CGPoint(x: x * size.width, y: (1 - y) * (size.height - 1) + 0.5)
+            }
+            let points = trend.samples.map { point($0.at, $0.percent) }
+            guard let first = points.first, let last = points.last else { return }
+
+            var line = Path()
+            line.move(to: first)
+            for next in points.dropFirst() { line.addLine(to: next) }
+
+            var area = line
+            area.addLine(to: CGPoint(x: last.x, y: size.height))
+            area.addLine(to: CGPoint(x: first.x, y: size.height))
+            area.closeSubpath()
+            context.fill(area, with: .color(color.opacity(0.15)))
+            context.stroke(line, with: .color(color.opacity(0.8)), style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
+
+            if let forecast = trend.forecast, forecast.ratePerHour > 0, forecast.percent < 100 {
+                let end = min(forecast.exhaustedAt ?? trend.end, trend.end)
+                let percent = forecast.percent + forecast.ratePerHour * end.timeIntervalSince(forecast.at) / 3600
+                var projection = Path()
+                projection.move(to: point(forecast.at, forecast.percent))
+                projection.addLine(to: point(end, percent))
+                context.stroke(projection, with: .color(color.opacity(0.45)), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+            }
+        }
+        .frame(height: 16)
     }
 }
 
@@ -57,6 +116,7 @@ private struct Meter: View {
 private struct LimitsView: View {
     let snapshot: UsageSnapshot
     let now: Date
+    let trend: (LimitKind) -> UsageStore.Trend?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -64,14 +124,18 @@ private struct LimitsView: View {
                 LimitRow(
                     title: "5-hour limit",
                     percent: fiveHour.percent,
-                    detail: Format.detail(percent: fiveHour.percent, resetsAt: fiveHour.resetsAt, now: now)
+                    detail: Format.detail(percent: fiveHour.percent, resetsAt: fiveHour.resetsAt, now: now),
+                    trend: trend(.fiveHour),
+                    now: now
                 )
             }
             if let weekly = snapshot.weekly {
                 LimitRow(
                     title: "Weekly · all models",
                     percent: weekly.percent,
-                    detail: Format.detail(percent: weekly.percent, resetsAt: weekly.resetsAt, now: now)
+                    detail: Format.detail(percent: weekly.percent, resetsAt: weekly.resetsAt, now: now),
+                    trend: trend(.weekly),
+                    now: now
                 )
             }
             if let credits = snapshot.credits {
@@ -98,6 +162,7 @@ private struct LimitsView: View {
 private struct AccountSection: View {
     let state: UsageStore.AccountState
     let now: Date
+    let trend: (LimitKind) -> UsageStore.Trend?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -107,7 +172,7 @@ private struct AccountSection: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             if let snapshot = state.snapshot {
-                LimitsView(snapshot: snapshot, now: now)
+                LimitsView(snapshot: snapshot, now: now, trend: trend)
                     .opacity(state.isStale ? 0.55 : 1)
             }
             if let error = state.error {
@@ -132,7 +197,7 @@ struct UsagePanel: View {
                     Text("All accounts")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
-                    LimitsView(snapshot: combined, now: store.now)
+                    LimitsView(snapshot: combined, now: store.now, trend: store.combinedTrend)
                 }
                 Divider()
             }
@@ -151,7 +216,7 @@ struct UsagePanel: View {
             }
 
             ForEach(store.accounts) { state in
-                AccountSection(state: state, now: store.now)
+                AccountSection(state: state, now: store.now, trend: { store.trend(for: state, $0) })
                 if state.id != store.accounts.last?.id {
                     Divider()
                 }

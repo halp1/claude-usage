@@ -61,8 +61,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         let dimmed = store.isStale
         let title = NSMutableAttributedString()
 
-        func append(_ window: LimitWindow?) {
-            guard let window else { return }
+        func append(_ kind: LimitKind) {
+            guard let window = snapshot.window(kind) else { return }
             if title.length > 0 {
                 title.append(NSAttributedString(
                     string: " · ",
@@ -70,7 +70,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 ))
             }
             var color: NSColor
-            switch Severity.forPercent(window.percent) {
+            let runsOut = window.percent < 100 && store.combinedRunsOut(kind) != nil
+            switch Severity.forPercent(window.percent, runsOut: runsOut) {
             case .normal: color = .labelColor
             case .warning: color = .systemYellow
             case .critical: color = .systemRed
@@ -82,16 +83,17 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             ))
         }
 
-        append(snapshot.fiveHour)
-        append(snapshot.weekly)
+        append(.fiveHour)
+        append(.weekly)
         button.attributedTitle = title
 
         var tooltip = store.accounts.count > 1 ? "Claude usage · \(store.accounts.count) accounts combined" : "Claude usage"
-        if let fiveHour = snapshot.fiveHour {
-            tooltip += "\n5-hour: " + Format.detail(percent: fiveHour.percent, resetsAt: fiveHour.resetsAt, now: store.now)
-        }
-        if let weekly = snapshot.weekly {
-            tooltip += "\nWeekly: " + Format.detail(percent: weekly.percent, resetsAt: weekly.resetsAt, now: store.now)
+        for (label, kind) in [("5-hour", LimitKind.fiveHour), ("Weekly", .weekly)] {
+            guard let window = snapshot.window(kind) else { continue }
+            tooltip += "\n\(label): " + Format.detail(percent: window.percent, resetsAt: window.resetsAt, now: store.now)
+            if window.percent < 100, let out = store.combinedRunsOut(kind) {
+                tooltip += "\n    " + Format.runsOut(at: out, now: store.now)
+            }
         }
         if let error = store.headlineError {
             tooltip += "\n\n\(error)"
@@ -103,6 +105,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private func observeStore() {
         withObservationTracking {
             _ = store.accounts
+            _ = store.history
             _ = store.lastError
             _ = store.now
         } onChange: {

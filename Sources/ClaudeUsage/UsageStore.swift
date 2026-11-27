@@ -39,6 +39,60 @@ final class UsageStore {
         UsageSnapshot.combined(accounts.compactMap(\.snapshot))
     }
 
+    /// Recent readings per account, kept across launches.
+    private(set) var history: [String: AccountHistory]
+    private let historyFile: HistoryFile?
+
+    /// One window's readings and where they are heading, for the panel.
+    struct Trend {
+        let samples: [UsageSample]
+        let forecast: Forecast?
+        let start: Date
+        let end: Date
+
+        init?(samples: [UsageSample], forecast: Forecast?, kind: LimitKind, resetsAt: Date?) {
+            guard let first = samples.first else { return nil }
+            let end = resetsAt ?? first.at.addingTimeInterval(kind.duration)
+            let start = end.addingTimeInterval(-kind.duration)
+            self.samples = samples.filter { $0.at >= start }
+            self.start = start
+            self.end = end
+            self.forecast = forecast
+        }
+    }
+
+    func trend(for state: AccountState, _ kind: LimitKind) -> Trend? {
+        guard let history = history[state.id]?[kind] else { return nil }
+        return Trend(
+            samples: history.samples,
+            forecast: history.forecast(now: now),
+            kind: kind,
+            resetsAt: state.snapshot?.window(kind)?.resetsAt
+        )
+    }
+
+    /// The pooled trend, matching `combined`.
+    func combinedTrend(_ kind: LimitKind) -> Trend? {
+        let listed = accounts.filter { $0.snapshot != nil }
+        guard !listed.isEmpty else { return nil }
+        if listed.count == 1 { return trend(for: listed[0], kind) }
+        let windows = listed.map { $0.snapshot?.window(kind) }
+        let histories = listed.map { history[$0.id]?[kind] }
+        let members = zip(windows, histories).map { Forecast.Member(window: $0, history: $1, now: now) }
+        return Trend(
+            samples: UsageHistory.pooledSeries(zip(windows, histories).map { $0 == nil ? nil : $1 ?? UsageHistory(kind: kind) }),
+            forecast: Forecast.pooled(members),
+            kind: kind,
+            resetsAt: combined?.window(kind)?.resetsAt
+        )
+    }
+
+    /// When the pool runs out before it resets, if that is still ahead.
+    func combinedRunsOut(_ kind: LimitKind) -> Date? {
+        guard let date = combinedTrend(kind)?.forecast?.runsOutAt, date > now else { return nil }
+        return date
+    }
+
     var isStale: Bool { accounts.contains { $0.error != nil } && combined != nil }
 
     /// An error worth surfacing on the menu bar item.
@@ -50,9 +104,22 @@ final class UsageStore {
     private let interval: TimeInterval
     private var timer: Timer?
 
-    init(client: UsageClient = UsageClient(), interval: TimeInterval = 120) {
+    init(client: UsageClient = UsageClient(), interval: TimeInterval = 120, historyFile: HistoryFile? = .standard) {
         self.client = client
         self.interval = interval
+        self.historyFile = historyFile
+        self.history = historyFile?.load() ?? [:]
+    }
+
+    /// Records only fresh readings: a kept snapshot was recorded when it arrived.
+    private func record(_ results: [AccountUsage]) {
+        for result in results {
+            guard let snapshot = result.snapshot else { continue }
+            history[result.account.key, default: AccountHistory()].record(snapshot)
+        }
+        let listed = Set(results.map(\.account.key))
+        history = history.filter { listed.contains($0.key) }
+        try? historyFile?.save(history)
     }
 
     func start() {
@@ -117,6 +184,7 @@ final class UsageStore {
                         coolingUntil: FetchPolicy.cooldown(after: result.result)
                     )
                 }
+                record(results)
                 lastError = nil
             } catch {
                 if case TokenError.signInRequired = error { accounts = [] }
