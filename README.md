@@ -13,6 +13,13 @@ usage credits, and a launch-at-login toggle. Right-click for **Add Account…**,
 
 Bars and menu bar numbers turn amber at 75% and red at 90%.
 
+Under each meter, a sparkline traces the window from its start to its reset,
+with the current pace dashed ahead. When that pace reaches 100% before the
+reset, the panel shows when (for example "Out at 2:40 AM") and the menu bar
+number turns amber. Readings are kept in
+`~/Library/Application Support/ClaudeUsage/history.json`, so a forecast is ready
+after a relaunch. They come from the regular refresh, with no extra requests.
+
 ## Build
 
 ```sh
@@ -67,6 +74,7 @@ names Claude Code's item or any token exchange appears outside `ClaudeOAuth.swif
 | `Sources/ClaudeUsageCore/TokenProvider.swift` | Per-account tokens and renewal |
 | `Sources/ClaudeUsageCore/UsageClient.swift` | Calls `/api/oauth/usage` for each account, parses the payload |
 | `Sources/ClaudeUsageCore/CombinedUsage.swift` | Pools several accounts into one snapshot |
+| `Sources/ClaudeUsageCore/BurnRate.swift` | Per-window reading history and the run-out forecast |
 | `Sources/ClaudeUsageCore/Formatting.swift` | Percentages, countdowns, severity thresholds |
 | `Sources/ClaudeUsage/UsageStore.swift` | 60s polling, wake-from-sleep, last-known values |
 | `Sources/ClaudeUsage/StatusItemController.swift` | Menu bar title and popover |
