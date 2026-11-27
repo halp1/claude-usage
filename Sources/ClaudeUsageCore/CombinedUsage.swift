@@ -72,6 +72,57 @@ extension UsageSnapshot {
     }
 }
 
+extension Forecast {
+    /// One account's part in a pooled forecast.
+    public enum Member: Equatable, Sendable {
+        /// The account has no such window, which counts as unused capacity.
+        case idle
+        /// The account has the window but not enough history yet.
+        case unknown
+        case known(Forecast)
+
+        /// - Parameter window: the account's latest reading of this window.
+        public init(window: LimitWindow?, history: UsageHistory?, now: Date = Date()) {
+            guard let window else { self = .idle; return }
+            if let forecast = history?.forecast(now: now) {
+                self = .known(forecast)
+            } else if window.percent == 0, window.resetsAt == nil {
+                // The server reports an unstarted window as 0% with no reset.
+                self = .idle
+            } else {
+                self = .unknown
+            }
+        }
+    }
+
+    /// The forecast for several accounts as one pool, matching
+    /// `UsageSnapshot.combined`: the pool's share is the average share, so its
+    /// pace is the summed pace over the pool size. When one account fills up,
+    /// work moves to the others at the same total pace. The pool resets when
+    /// its soonest account resets.
+    ///
+    /// - Returns: nil when any account's pace is unknown, since the pool's
+    ///   pace would be a guess.
+    public static func pooled(_ members: [Member]) -> Forecast? {
+        var known: [Forecast] = []
+        for member in members {
+            switch member {
+            case .unknown: return nil
+            case .idle: continue
+            case .known(let forecast): known.append(forecast)
+            }
+        }
+        guard let anchor = known.map(\.at).max(), let reset = known.map(\.resetsAt).min() else { return nil }
+        let size = Double(members.count)
+        // Bring every reading to the same moment before averaging.
+        let percent = known
+            .map { min(100, $0.percent + $0.ratePerHour * anchor.timeIntervalSince($0.at) / 3600) }
+            .reduce(0, +) / size
+        let rate = known.map(\.ratePerHour).reduce(0, +) / size
+        return Forecast(percent: percent, at: anchor, ratePerHour: rate, resetsAt: reset)
+    }
+}
+
 extension UsageClient {
     static func message(for error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
