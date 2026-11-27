@@ -49,6 +49,8 @@ final class UsageStore {
         let forecast: Forecast?
         let start: Date
         let end: Date
+        /// Readings this short a slice of the window draw as a stray dash.
+        let spansEnough: Bool
 
         init?(samples: [UsageSample], forecast: Forecast?, kind: LimitKind, resetsAt: Date?) {
             guard let first = samples.first else { return nil }
@@ -58,6 +60,9 @@ final class UsageStore {
             self.start = start
             self.end = end
             self.forecast = forecast
+            let kept = self.samples
+            spansEnough = kept.count >= 2
+                && kept[kept.count - 1].at.timeIntervalSince(kept[0].at) >= kind.minimumSpan
         }
     }
 

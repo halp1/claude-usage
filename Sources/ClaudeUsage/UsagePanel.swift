@@ -36,7 +36,7 @@ private struct LimitRow: View {
                     .monospacedDigit()
             }
             Meter(percent: percent)
-            if let trend, trend.samples.count >= 2 {
+            if let trend, trend.spansEnough {
                 Sparkline(trend: trend, color: Severity.forPercent(percent).color)
                     .accessibilityLabel("\(title) history")
             }

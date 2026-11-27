@@ -23,7 +23,7 @@ public enum LimitKind: String, Codable, CaseIterable, Sendable {
     /// No forecast until the readings cover this much of the window. The
     /// first prompt of a window is often a large one, and extrapolating it
     /// alone would warn at the start of most windows.
-    var minimumSpan: TimeInterval { duration / 10 }
+    public var minimumSpan: TimeInterval { duration / 10 }
 
     /// Kept samples sit at least this far apart, except the newest.
     var spacing: TimeInterval { duration / 240 }
